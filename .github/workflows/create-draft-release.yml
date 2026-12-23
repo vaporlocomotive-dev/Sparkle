@@ -26,52 +26,67 @@ concurrency:
   group: publish-release-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   release:
     name: "Publish binaries for release"
     runs-on: xcode-27
 
+    permissions:
+      contents: read
+
     steps:
       - name: "Checkout sources"
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.BOT_PERSONAL_ACCESS_TOKEN }}
           submodules: true
           fetch-depth: 0
+          persist-credentials: false
           
       - name: "Extract latest changes from CHANGELOG"
         run: |
             ./Configurations/generate_latest_changes.py > latest-changes.txt
             
       - name: "Overwrite project versions in project"
+        env:
+          MARKETING_VERSION: ${{ github.event.inputs.marketingVersion }}
+          PRERELEASE_SUFFIX: ${{ github.event.inputs.prereleaseSuffix }}
+          BUILD_VERSION: ${{ github.event.inputs.buildVersion }}
         run: |
-            IFS='.' read major minor patch <<< "${{ github.event.inputs.marketingVersion }}"
+            IFS='.' read -r major minor patch <<< "$MARKETING_VERSION"
             sed -E -i '' "s/SPARKLE_VERSION_MAJOR =.+/SPARKLE_VERSION_MAJOR = $major/g" ./Configurations/ConfigCommon.xcconfig
             sed -E -i '' "s/SPARKLE_VERSION_MINOR =.+/SPARKLE_VERSION_MINOR = $minor/g" ./Configurations/ConfigCommon.xcconfig
             sed -E -i '' "s/SPARKLE_VERSION_PATCH =.+/SPARKLE_VERSION_PATCH = $patch/g" ./Configurations/ConfigCommon.xcconfig
             
-            if [[ ! -z "${{ github.event.inputs.prereleaseSuffix }}" ]]; then
-                sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX = ${{ github.event.inputs.prereleaseSuffix }}/g" ./Configurations/ConfigCommon.xcconfig
+            if [[ -n "$PRERELEASE_SUFFIX" ]]; then
+                sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX = $PRERELEASE_SUFFIX/g" ./Configurations/ConfigCommon.xcconfig
             else
                 sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX =/g" ./Configurations/ConfigCommon.xcconfig
             fi
             
-            sed -E -i '' "s/CURRENT_PROJECT_VERSION =.+/CURRENT_PROJECT_VERSION = ${{ github.event.inputs.buildVersion }}/g" ./Configurations/ConfigCommon.xcconfig
+            sed -E -i '' "s/CURRENT_PROJECT_VERSION =.+/CURRENT_PROJECT_VERSION = $BUILD_VERSION/g" ./Configurations/ConfigCommon.xcconfig
             git add ./Configurations/ConfigCommon.xcconfig
 
       - name: "Determine if this is a pre-release version"
+        env:
+          PRERELEASE_SUFFIX: ${{ github.event.inputs.prereleaseSuffix }}
         run: |
-          if [[ ! -z "${{ github.event.inputs.prereleaseSuffix }}" ]]; then
-            echo "PRERELEASE_VERSION=true" >> $GITHUB_ENV
+          if [[ -n "$PRERELEASE_SUFFIX" ]]; then
+            echo "PRERELEASE_VERSION=true" >> "$GITHUB_ENV"
           else
-            echo "PRERELEASE_VERSION=false" >> $GITHUB_ENV
+            echo "PRERELEASE_VERSION=false" >> "$GITHUB_ENV"
           fi
 
       - name: "Set up git and create tag"
+        env:
+          MARKETING_VERSION: ${{ github.event.inputs.marketingVersion }}
+          PRERELEASE_SUFFIX: ${{ github.event.inputs.prereleaseSuffix }}
         run: |
             git config user.name Sparkle-Bot
             git config user.email sparkle.project.bot@gmail.com
-            git tag "${{ github.event.inputs.marketingVersion }}${{ github.event.inputs.prereleaseSuffix }}"
+            git tag "${MARKETING_VERSION}${PRERELEASE_SUFFIX}"
 
       - name: "Build release distribution"
         run: make release
@@ -83,10 +98,11 @@ jobs:
       - name: "Push the updated package description"
         env:
             GITHUB_TOKEN: ${{ secrets.BOT_PERSONAL_ACCESS_TOKEN }}
-        run: git push
+        run: |
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')" push
 
       - name: "Draft a release"
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           prerelease: ${{ env.PRERELEASE_VERSION }}
