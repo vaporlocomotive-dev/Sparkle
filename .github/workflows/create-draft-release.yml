@@ -55,18 +55,30 @@ jobs:
           PRERELEASE_SUFFIX: ${{ github.event.inputs.prereleaseSuffix }}
           BUILD_VERSION: ${{ github.event.inputs.buildVersion }}
         run: |
+            escape_sed_repl() {
+                printf '%s' "$1" | sed -e 's/[\\/&]/\\&/g'
+            }
+            if [[ "$MARKETING_VERSION" == *$'\n'* || "$PRERELEASE_SUFFIX" == *$'\n'* || "$BUILD_VERSION" == *$'\n'* ]]; then
+                echo "Version inputs must not contain newlines" >&2
+                exit 1
+            fi
             IFS='.' read -r major minor patch <<< "$MARKETING_VERSION"
-            sed -E -i '' "s/SPARKLE_VERSION_MAJOR =.+/SPARKLE_VERSION_MAJOR = $major/g" ./Configurations/ConfigCommon.xcconfig
-            sed -E -i '' "s/SPARKLE_VERSION_MINOR =.+/SPARKLE_VERSION_MINOR = $minor/g" ./Configurations/ConfigCommon.xcconfig
-            sed -E -i '' "s/SPARKLE_VERSION_PATCH =.+/SPARKLE_VERSION_PATCH = $patch/g" ./Configurations/ConfigCommon.xcconfig
+            major_esc="$(escape_sed_repl "$major")"
+            minor_esc="$(escape_sed_repl "$minor")"
+            patch_esc="$(escape_sed_repl "$patch")"
+            suffix_esc="$(escape_sed_repl "$PRERELEASE_SUFFIX")"
+            build_esc="$(escape_sed_repl "$BUILD_VERSION")"
+            sed -E -i '' "s/SPARKLE_VERSION_MAJOR =.+/SPARKLE_VERSION_MAJOR = $major_esc/g" ./Configurations/ConfigCommon.xcconfig
+            sed -E -i '' "s/SPARKLE_VERSION_MINOR =.+/SPARKLE_VERSION_MINOR = $minor_esc/g" ./Configurations/ConfigCommon.xcconfig
+            sed -E -i '' "s/SPARKLE_VERSION_PATCH =.+/SPARKLE_VERSION_PATCH = $patch_esc/g" ./Configurations/ConfigCommon.xcconfig
             
             if [[ -n "$PRERELEASE_SUFFIX" ]]; then
-                sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX = $PRERELEASE_SUFFIX/g" ./Configurations/ConfigCommon.xcconfig
+                sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX = $suffix_esc/g" ./Configurations/ConfigCommon.xcconfig
             else
                 sed -E -i '' "s/SPARKLE_VERSION_SUFFIX =.*/SPARKLE_VERSION_SUFFIX =/g" ./Configurations/ConfigCommon.xcconfig
             fi
             
-            sed -E -i '' "s/CURRENT_PROJECT_VERSION =.+/CURRENT_PROJECT_VERSION = $BUILD_VERSION/g" ./Configurations/ConfigCommon.xcconfig
+            sed -E -i '' "s/CURRENT_PROJECT_VERSION =.+/CURRENT_PROJECT_VERSION = $build_esc/g" ./Configurations/ConfigCommon.xcconfig
             git add ./Configurations/ConfigCommon.xcconfig
 
       - name: "Determine if this is a pre-release version"
@@ -99,7 +111,10 @@ jobs:
         env:
             GITHUB_TOKEN: ${{ secrets.BOT_PERSONAL_ACCESS_TOKEN }}
         run: |
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')" push
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')" \
+            git push
 
       - name: "Draft a release"
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
